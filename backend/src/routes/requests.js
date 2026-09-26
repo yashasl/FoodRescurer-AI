@@ -102,20 +102,43 @@ router.get('/matches', authenticate, authorize('RECEIVER'), async (req, res) => 
 // POST /api/requests/matches/:matchId/accept
 router.post('/matches/:matchId/accept', authenticate, authorize('RECEIVER'), async (req, res) => {
   try {
+    const Delivery = require('../models/Delivery');
     const match = await Match.findById(req.params.matchId).populate('foodId');
     if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.status !== 'PROPOSED') return res.status(400).json({ error: 'Match already processed' });
 
     await Match.findByIdAndUpdate(match._id, { status: 'ACCEPTED' });
     await FoodListing.findByIdAndUpdate(match.foodId._id, { status: 'MATCHED' });
 
+    // Create a delivery job so delivery partners can pick it up
+    const delivery = await Delivery.create({
+      matchId:   match._id,
+      foodId:    match.foodId._id,
+      donorId:   match.foodId.donorId,
+      receiverId: req.user._id,
+      pickup:    match.foodId.location || 'Donor location',
+      pickupLat: match.foodId.latitude,
+      pickupLng: match.foodId.longitude,
+      drop:      req.user.address || req.user.location?.lat
+                   ? `${req.user.location?.lat},${req.user.location?.lng}`
+                   : 'Receiver location',
+      status:    'ASSIGNED',
+      urgency:   match.foodId.urgency || 'NORMAL',
+    });
+
     await Notification.create({
       userId: match.foodId.donorId,
       title: 'Your food was accepted!',
-      message: `A receiver accepted your listing. Pickup will be arranged.`,
+      message: `An NGO accepted your listing. A delivery partner will be assigned shortly.`,
       type: 'MATCH',
     });
 
-    res.json({ success: true, match });
+    // Broadcast so delivery partner dashboards refresh immediately
+    if (req.io) {
+      req.io.emit('order:placed', { deliveryId: String(delivery._id) });
+    }
+
+    res.json({ success: true, match, delivery });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

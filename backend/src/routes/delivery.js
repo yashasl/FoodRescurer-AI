@@ -10,11 +10,15 @@ const { authenticate, authorize } = require('../middleware/auth');
 // GET /api/delivery/available — jobs for delivery partner
 router.get('/available', authenticate, authorize('DELIVERY_PARTNER'), async (req, res) => {
   try {
-    const jobs = await Delivery.find({ status: 'ASSIGNED', partnerId: null })
-      .populate('foodId', 'foodName quantity urgency')
+    const jobs = await Delivery.find({
+      status: 'ASSIGNED',
+      $or: [{ partnerId: null }, { partnerId: { $exists: false } }],
+    })
+      .populate('foodId', 'foodName quantity urgency foodType')
       .populate('donorId', 'name organization')
       .populate('receiverId', 'name organization')
-      .sort({ urgency: -1, createdAt: -1 });
+      .populate('customerId', 'name')
+      .sort({ createdAt: -1 });
     res.json({ jobs });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -38,12 +42,33 @@ router.get('/my', authenticate, authorize('DELIVERY_PARTNER'), async (req, res) 
 // POST /api/delivery/:id/accept
 router.post('/:id/accept', authenticate, authorize('DELIVERY_PARTNER'), async (req, res) => {
   try {
-    const delivery = await Delivery.findByIdAndUpdate(
-      req.params.id,
+    // Only accept if still unassigned
+    const delivery = await Delivery.findOneAndUpdate(
+      { _id: req.params.id, status: 'ASSIGNED', $or: [{ partnerId: null }, { partnerId: { $exists: false } }] },
       { status: 'ACCEPTED', partnerId: req.user._id },
       { new: true }
-    );
-    if (!delivery) return res.status(404).json({ error: 'Delivery not found' });
+    ).populate('foodId', 'foodName quantity urgency foodType')
+     .populate('donorId', 'name organization')
+     .populate('receiverId', 'name organization')
+     .populate('customerId', 'name');
+
+    if (!delivery) return res.status(409).json({ error: 'Job already taken or not found' });
+
+    // Notify donor that a delivery partner accepted
+    if (delivery.donorId) {
+      await Notification.create({
+        userId: delivery.donorId._id || delivery.donorId,
+        title: 'Delivery Partner Assigned',
+        message: `${req.user.name} has accepted the delivery job for your listing.`,
+        type: 'DELIVERY',
+      });
+    }
+
+    // Broadcast to all delivery partners so their available list updates
+    if (req.io) {
+      req.io.emit('delivery:accepted', { deliveryId: String(delivery._id), partnerId: String(req.user._id) });
+    }
+
     res.json({ delivery });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -81,7 +106,21 @@ router.post('/:id/status', authenticate, authorize('DELIVERY_PARTNER'), async (r
       }
     }
 
-    const delivery = await Delivery.findByIdAndUpdate(req.params.id, update, { new: true });
+    const delivery = await Delivery.findByIdAndUpdate(req.params.id, update, { new: true })
+      .populate('foodId', 'foodName quantity urgency foodType')
+      .populate('donorId', 'name organization')
+      .populate('receiverId', 'name organization')
+      .populate('customerId', 'name');
+
+    // Broadcast status change so donor/receiver dashboards can react
+    if (req.io) {
+      req.io.emit('delivery:statusUpdate', {
+        deliveryId: String(delivery._id),
+        status: delivery.status,
+        partnerId: String(req.user._id),
+      });
+    }
+
     res.json({ delivery });
   } catch (err) {
     res.status(500).json({ error: err.message });

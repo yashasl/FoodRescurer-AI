@@ -1,20 +1,14 @@
-import { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { createContext, useContext, useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
 import api from '../api';
 
 const AuthContext = createContext(null);
 
-let _socket = null;
-
-function getSocket() {
-  if (!_socket) {
-    _socket = io(import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000', {
-      autoConnect: false,
-      transports: ['websocket', 'polling'],
-    });
-  }
-  return _socket;
-}
+// Single shared socket instance for the entire app
+export const socket = io(import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000', {
+  autoConnect: false,
+  transports: ['websocket', 'polling'],
+});
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -25,7 +19,6 @@ export function AuthProvider({ children }) {
   // Connect socket and join personal room when user is set
   useEffect(() => {
     if (user) {
-      const socket = getSocket();
       if (!socket.connected) socket.connect();
       socket.emit('join', String(user.id || user._id));
     }
@@ -53,7 +46,6 @@ export function AuthProvider({ children }) {
     localStorage.setItem('user', JSON.stringify(res.data.user));
     setUser(res.data.user);
     // Connect socket after login
-    const socket = getSocket();
     if (!socket.connected) socket.connect();
     socket.emit('join', String(res.data.user.id));
     return res.data.user;
@@ -64,7 +56,6 @@ export function AuthProvider({ children }) {
     localStorage.setItem('token', res.data.token);
     localStorage.setItem('user', JSON.stringify(res.data.user));
     setUser(res.data.user);
-    const socket = getSocket();
     if (!socket.connected) socket.connect();
     socket.emit('join', String(res.data.user.id));
     return res.data.user;
@@ -74,13 +65,11 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);
-    if (_socket?.connected) {
-      _socket.disconnect();
-    }
+    if (socket.connected) socket.disconnect();
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, loading }}>
+    <AuthContext.Provider value={{ user, login, register, logout, loading, socket }}>
       {children}
     </AuthContext.Provider>
   );

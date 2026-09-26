@@ -1,13 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../api';
+import { useAuth } from '../context/AuthContext';
 import UrgencyBadge from './UrgencyBadge';
-import { Zap, MapPin, Clock, RefreshCw, ShoppingBag, Gift } from 'lucide-react';
+import { Zap, MapPin, Clock, RefreshCw, ShoppingBag, Gift, Radio } from 'lucide-react';
 
 const foodTypeColors = {
-  VEG: 'bg-green-100 text-green-800',
+  VEG:     'bg-green-100 text-green-800',
   NON_VEG: 'bg-red-100 text-red-800',
-  VEGAN: 'bg-teal-100 text-teal-800',
-  MIXED: 'bg-purple-100 text-purple-800',
+  VEGAN:   'bg-teal-100 text-teal-800',
+  MIXED:   'bg-purple-100 text-purple-800',
 };
 
 function timeLeft(until) {
@@ -18,43 +19,39 @@ function timeLeft(until) {
 }
 
 /**
- * LiveFoodFeed — auto-refreshing live food listing feed
- *
- * Props:
- *   mode: 'customer' (sale listings) | 'receiver' (donation listings)
- *   onSelect: function(listing) — called when user clicks "Select"
- *   onChat: function(listing) — called when user clicks "Chat with Donor"
- *   title: string
- *   limit: number
+ * LiveFoodFeed
+ * mode: 'customer' → sale listings  |  'receiver' → free donation listings
+ * onSelect(listing), onChat(listing)
+ * Refreshes every 20s + instantly on socket events: order:placed, listing:new
  */
-export default function LiveFoodFeed({
-  mode = 'customer',
-  onSelect,
-  onChat,
-  title,
-  limit = 8,
-}) {
-  const [listings, setListings] = useState([]);
-  const [loading, setLoading] = useState(true);
+export default function LiveFoodFeed({ mode = 'customer', onSelect, onChat, title, limit = 8 }) {
+  const { socket } = useAuth();
+  const [listings, setListings]     = useState([]);
+  const [loading, setLoading]       = useState(true);
   const [lastRefresh, setLastRefresh] = useState(null);
-  const [newIds, setNewIds] = useState(new Set());
+  const [newIds, setNewIds]         = useState(new Set());
+  const [liveIndicator, setLiveIndicator] = useState(false); // flash when socket triggers
+  const prevIdsRef = useRef(new Set());
 
   const endpoint = mode === 'customer' ? '/food/live-suggestions' : '/food/donation-feed';
 
-  const fetchFeed = useCallback(async () => {
+  const fetchFeed = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await api.get(endpoint, { params: { limit } });
       const fresh = res.data.listings || [];
-      setListings(prev => {
-        const prevIds = new Set(prev.map(l => l._id));
-        const incoming = fresh.filter(l => !prevIds.has(l._id));
-        if (incoming.length > 0) {
-          const ids = new Set(incoming.map(l => l._id));
-          setNewIds(ids);
-          setTimeout(() => setNewIds(new Set()), 3000);
-        }
-        return fresh;
-      });
+
+      // Detect genuinely new listings vs previous fetch
+      const freshIds = new Set(fresh.map(l => l._id));
+      const addedIds = new Set([...freshIds].filter(id => !prevIdsRef.current.has(id)));
+      prevIdsRef.current = freshIds;
+
+      if (addedIds.size > 0) {
+        setNewIds(addedIds);
+        setTimeout(() => setNewIds(new Set()), 3500);
+      }
+
+      setListings(fresh);
       setLastRefresh(new Date());
     } catch {
       // silent — keep previous data
@@ -63,11 +60,36 @@ export default function LiveFoodFeed({
     }
   }, [endpoint, limit]);
 
+  // Initial load + 20s polling
   useEffect(() => {
     fetchFeed();
-    const interval = setInterval(fetchFeed, 20000); // refresh every 20s
+    const interval = setInterval(() => fetchFeed(true), 20000);
     return () => clearInterval(interval);
   }, [fetchFeed]);
+
+  // Socket: refresh instantly when a new order is placed or listing added
+  useEffect(() => {
+    if (!socket) return;
+
+    const triggerRefresh = () => {
+      // Flash the live indicator
+      setLiveIndicator(true);
+      setTimeout(() => setLiveIndicator(false), 1200);
+      fetchFeed(true);
+    };
+
+    // order:placed → customer feed loses a sold listing, receiver feed gains nothing
+    // but customer feed needs to remove sold-out items live
+    socket.on('order:placed', triggerRefresh);
+    // delivery:accepted doesn't affect listings
+    // listing:new would be nice — backend can emit this when donor posts food
+    socket.on('listing:new', triggerRefresh);
+
+    return () => {
+      socket.off('order:placed', triggerRefresh);
+      socket.off('listing:new', triggerRefresh);
+    };
+  }, [socket, fetchFeed]);
 
   const feedTitle = title || (mode === 'customer' ? '🔴 Live Surplus Food' : '🎁 Live Donation Feed');
 
@@ -78,21 +100,20 @@ export default function LiveFoodFeed({
         <div className="flex items-center gap-2">
           <Zap className="w-4 h-4 text-yellow-500" />
           <h2 className="font-semibold text-gray-900">{feedTitle}</h2>
-          <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full animate-pulse font-medium">
+          <span className={`text-xs px-2 py-0.5 rounded-full font-medium transition-all duration-300 ${
+            liveIndicator ? 'bg-green-500 text-white scale-110' : 'bg-red-100 text-red-700 animate-pulse'
+          }`}>
             LIVE
           </span>
         </div>
         <div className="flex items-center gap-2">
           {lastRefresh && (
             <span className="text-xs text-gray-400">
-              Updated {lastRefresh.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {lastRefresh.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </span>
           )}
-          <button
-            onClick={fetchFeed}
-            className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition"
-            title="Refresh"
-          >
+          <button onClick={() => fetchFeed(true)}
+            className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition" title="Refresh">
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -101,35 +122,37 @@ export default function LiveFoodFeed({
       {/* Feed */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4">
-          {[1, 2, 3, 4].map(i => (
-            <div key={i} className="h-28 bg-gray-100 rounded-xl animate-pulse" />
-          ))}
+          {[1, 2, 3, 4].map(i => <div key={i} className="h-28 bg-gray-100 rounded-xl animate-pulse" />)}
         </div>
       ) : listings.length === 0 ? (
         <div className="py-10 text-center text-gray-400">
-          {mode === 'customer' ? (
-            <ShoppingBag className="w-10 h-10 mx-auto mb-2 text-gray-200" />
-          ) : (
-            <Gift className="w-10 h-10 mx-auto mb-2 text-gray-200" />
-          )}
+          {mode === 'customer'
+            ? <ShoppingBag className="w-10 h-10 mx-auto mb-2 text-gray-200" />
+            : <Gift className="w-10 h-10 mx-auto mb-2 text-gray-200" />}
           <p>No {mode === 'customer' ? 'surplus food' : 'donations'} available right now.</p>
-          <p className="text-sm mt-1">Check back — listings update live every 20 seconds.</p>
+          <p className="text-sm mt-1">Auto-refreshes every 20 seconds.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4">
           {listings.map(l => (
             <div
               key={l._id}
-              className={`rounded-xl border p-4 transition-all ${
+              className={`rounded-xl border p-4 transition-all duration-300 ${
                 newIds.has(l._id)
-                  ? 'border-green-300 bg-green-50 shadow-md scale-[1.01]'
+                  ? 'border-green-300 bg-green-50 shadow-md ring-1 ring-green-300'
                   : 'border-gray-100 hover:border-gray-200 hover:shadow-sm'
               }`}
             >
-              {/* Urgency color bar */}
+              {newIds.has(l._id) && (
+                <div className="flex items-center gap-1 mb-2">
+                  <Radio className="w-3 h-3 text-green-500 animate-pulse" />
+                  <span className="text-xs text-green-600 font-semibold">Just posted</span>
+                </div>
+              )}
+
+              {/* Urgency bar */}
               <div className={`h-1 rounded-full mb-3 ${
-                l.urgency === 'CRITICAL' ? 'bg-red-500' :
-                l.urgency === 'URGENT' ? 'bg-orange-400' : 'bg-green-400'
+                l.urgency === 'CRITICAL' ? 'bg-red-500' : l.urgency === 'URGENT' ? 'bg-orange-400' : 'bg-green-400'
               }`} />
 
               <div className="flex items-start justify-between gap-2 mb-2">
@@ -169,7 +192,7 @@ export default function LiveFoodFeed({
                 {onSelect && (
                   <button
                     onClick={() => onSelect(l)}
-                    className={`flex-1 text-xs font-medium py-1.5 rounded-lg transition ${
+                    className={`flex-1 text-xs font-semibold py-2 rounded-lg transition ${
                       mode === 'customer'
                         ? 'bg-purple-600 hover:bg-purple-700 text-white'
                         : 'bg-blue-600 hover:bg-blue-700 text-white'
@@ -181,9 +204,9 @@ export default function LiveFoodFeed({
                 {onChat && l.donorId && (
                   <button
                     onClick={() => onChat(l)}
-                    className="flex-1 text-xs font-medium py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition"
+                    className="flex-1 text-xs font-medium py-2 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition"
                   >
-                    Chat with Donor
+                    Chat Donor
                   </button>
                 )}
               </div>
@@ -193,7 +216,7 @@ export default function LiveFoodFeed({
       )}
 
       <div className="px-5 py-2 border-t border-gray-50 text-xs text-gray-400 text-center">
-        Auto-refreshes every 20 seconds · Live listings from active donors
+        Auto-refreshes every 20s · Updates instantly on new bookings via live socket
       </div>
     </div>
   );

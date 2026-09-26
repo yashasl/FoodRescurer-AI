@@ -86,7 +86,7 @@ export default function CustomerDashboard() {
     setBuying(true);
     try {
       await api.post('/orders', { foodId: buyTarget._id, quantity: buyQty });
-      showMsg(`✓ Demo Payment Successful! ${buyQty} servings of "${buyTarget.foodName}" reserved.`);
+      showMsg(`✓ Order placed! ${buyQty} serving${buyQty > 1 ? 's' : ''} of "${buyTarget.foodName}" reserved.`);
       setBuyTarget(null);
       fetchOrders();
     } catch (err) {
@@ -259,7 +259,7 @@ export default function CustomerDashboard() {
                 className="w-full text-xs text-gray-400 hover:text-gray-600 py-1">
                 Cancel
               </button>
-              <p className="text-center text-xs text-gray-400 mt-1">Demo mode — no real payment processed</p>
+              <p className="text-center text-xs text-gray-400 mt-1">Inspect food on receipt · Safety rating is advisory only</p>
             </div>
           )}
 

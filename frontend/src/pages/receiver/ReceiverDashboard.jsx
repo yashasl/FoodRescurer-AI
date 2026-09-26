@@ -6,7 +6,7 @@
  * Worst cases: match rejected, donor cancels, delivery fails,
  * food arrives late/unsafe, need more than available, AI down.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api';
 import { useAuth } from '../../context/AuthContext';

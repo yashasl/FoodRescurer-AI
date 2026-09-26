@@ -3,6 +3,7 @@ import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Navbar from './components/Navbar';
 
+import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
 
@@ -23,6 +24,7 @@ import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminUsers from './pages/admin/AdminUsers';
 
 import AIChat from './pages/AIChat';
+import MessagesPage from './pages/MessagesPage';
 
 function Layout({ children }) {
   return (
@@ -38,11 +40,16 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          {/* Public */}
+          {/* Public — no auth needed */}
+          <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/" element={<Navigate to="/login" replace />} />
-          <Route path="/unauthorized" element={<div className="min-h-screen flex items-center justify-center"><p className="text-gray-500 text-lg">Access denied. You don't have permission for this page.</p></div>} />
+          <Route path="/unauthorized" element={
+            <div className="min-h-screen flex flex-col items-center justify-center gap-4">
+              <p className="text-gray-500 text-lg">Access denied.</p>
+              <a href="/" className="text-green-600 text-sm hover:underline">← Go home</a>
+            </div>
+          } />
 
           {/* Donor */}
           <Route path="/donor" element={<ProtectedRoute roles={['DONOR']}><Layout><DonorDashboard /></Layout></ProtectedRoute>} />
@@ -68,8 +75,11 @@ export default function App() {
           {/* AI Chat — all authenticated */}
           <Route path="/chat" element={<ProtectedRoute><Layout><AIChat /></Layout></ProtectedRoute>} />
 
+          {/* Person-to-person messages */}
+          <Route path="/messages" element={<ProtectedRoute><Layout><MessagesPage /></Layout></ProtectedRoute>} />
+
           {/* Fallback */}
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import api from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import StatCard from '../../components/StatCard';
@@ -17,7 +17,7 @@ const statusColors = {
 };
 
 export default function DeliveryDashboard() {
-  const { user } = useAuth();
+  const { user, socket } = useAuth();
   const [available, setAvailable] = useState([]);
   const [myDeliveries, setMyDeliveries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -26,7 +26,8 @@ export default function DeliveryDashboard() {
   const [chat, setChat] = useState(null);
   const [activeMapDelivery, setActiveMapDelivery] = useState(null);
 
-  const fetchData = () => {
+  const fetchData = useCallback((silent = false) => {
+    if (!silent) setLoading(true);
     Promise.all([
       api.get('/delivery/available'),
       api.get('/delivery/my'),
@@ -34,26 +35,56 @@ export default function DeliveryDashboard() {
       setAvailable(a.data.jobs || []);
       setMyDeliveries(m.data.deliveries || []);
     }).catch(() => {}).finally(() => setLoading(false));
-  };
+  }, []);
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  // Real-time: refresh when any delivery is accepted or status changes
+  useEffect(() => {
+    if (!socket) return;
+    const onAccepted = () => fetchData(true);
+    const onStatus   = () => fetchData(true);
+    socket.on('delivery:accepted',    onAccepted);
+    socket.on('delivery:statusUpdate', onStatus);
+    // Also refresh when a new order is placed (new job appears)
+    socket.on('order:placed', onAccepted);
+    return () => {
+      socket.off('delivery:accepted',    onAccepted);
+      socket.off('delivery:statusUpdate', onStatus);
+      socket.off('order:placed', onAccepted);
+    };
+  }, [socket, fetchData]);
 
   const acceptJob = async (id) => {
     setUpdating(id);
+    // Optimistically remove from available list immediately
+    setAvailable(prev => prev.filter(j => j._id !== id));
     try {
-      await api.post(`/delivery/${id}/accept`);
-      setMsg('Job accepted!');
-      fetchData();
-    } catch { setMsg('Failed to accept job'); }
+      const res = await api.post(`/delivery/${id}/accept`);
+      setMsg('Job accepted! Head to pickup location.');
+      // Add to myDeliveries immediately from response
+      if (res.data.delivery) {
+        setMyDeliveries(prev => [res.data.delivery, ...prev]);
+      }
+      fetchData(true); // sync with server
+    } catch (err) {
+      const errMsg = err.response?.data?.error || 'Failed to accept job';
+      setMsg(errMsg);
+      fetchData(true); // restore correct state
+    }
     finally { setUpdating(''); }
   };
 
   const updateStatus = async (id, status) => {
     setUpdating(id);
     try {
-      await api.post(`/delivery/${id}/status`, { status });
+      const res = await api.post(`/delivery/${id}/status`, { status });
       if (status === 'DELIVERED') setMsg('🎉 Delivery completed!');
-      fetchData();
+      // Update in-place immediately
+      if (res.data.delivery) {
+        setMyDeliveries(prev => prev.map(d => d._id === id ? res.data.delivery : d));
+      }
+      fetchData(true);
     } catch { setMsg('Status update failed'); }
     finally { setUpdating(''); }
   };

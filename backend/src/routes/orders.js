@@ -3,6 +3,7 @@ const router = express.Router();
 const FoodListing = require('../models/FoodListing');
 const Match = require('../models/Match');
 const Transaction = require('../models/Transaction');
+const Delivery = require('../models/Delivery');
 const Notification = require('../models/Notification');
 const { authenticate, authorize } = require('../middleware/auth');
 
@@ -52,17 +53,34 @@ router.post('/', authenticate, authorize('CUSTOMER'), async (req, res) => {
       status: newQty <= 0 ? 'SOLD_OUT' : 'AVAILABLE',
     });
 
+    // Create delivery job so delivery partners can pick it up
+    await Delivery.create({
+      matchId: match._id,
+      foodId:  listing._id,
+      donorId: listing.donorId,
+      customerId: req.user._id,
+      pickup: listing.location || 'Donor location',
+      pickupLat: listing.latitude,
+      pickupLng: listing.longitude,
+      drop: req.user.address || 'Customer location',
+      status: 'ASSIGNED',
+      urgency: listing.urgency || 'NORMAL',
+    });
+
     // Notify donor
     await Notification.create({
       userId: listing.donorId,
       title: 'Marketplace Sale!',
-      message: `${quantity} ${listing.unit} of ${listing.foodName} was purchased. Demo payment: ₹${amount}`,
+      message: `${quantity} ${listing.unit} of ${listing.foodName} was purchased. Amount: ₹${amount}`,
       type: 'ORDER',
     });
 
+    // Broadcast so delivery partner dashboards refresh their available jobs
+    if (req.io) req.io.emit('order:placed', { foodId: String(listing._id) });
+
     res.status(201).json({
       transaction,
-      message: 'Demo Payment Successful',
+      message: 'Order placed successfully',
       amount,
       match,
     });

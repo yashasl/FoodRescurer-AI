@@ -43,6 +43,16 @@ router.post('/', authenticate, authorize('DONOR'), async (req, res) => {
       type: 'SYSTEM',
     });
 
+    // Broadcast to all connected clients so live feeds refresh immediately
+    if (req.io) {
+      req.io.emit('listing:new', {
+        listingId: String(updated._id),
+        foodName: updated.foodName,
+        donationType: updated.donationType,
+        urgency: updated.urgency,
+      });
+    }
+
     res.status(201).json({ listing: updated, aiAnalysis });
   } catch (err) {
     res.status(500).json({ error: err.message });
