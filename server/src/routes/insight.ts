@@ -13,6 +13,8 @@ const CO2_PER_KG = 2.5
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
+const span = (min: number) => (min < 60 ? plural(min, 'minute') : plural(Math.floor(min / 60), 'hour'))
+
 export function insightRoutes({ app, db, live, write, timeZone }: Context) {
   const count = (sql: string, ...args: (string | number)[]) => db.get<{ n: number | null }>(sql, ...args)?.n ?? 0
 
@@ -39,7 +41,7 @@ export function insightRoutes({ app, db, live, write, timeZone }: Context) {
       count(`SELECT COUNT(*) AS n FROM rescues WHERE ${col} = ? AND status IN (${statuses})`, user.id)
     const lines: string[] = []
     const soonest = (list: ListingRow[]) => {
-      if (list[0]) lines.push(`Most pressing: ${list[0].title} from ${list[0].donor}, ${rateUrgency(list[0], now).minutesLeft} minutes left.`)
+      if (list[0]) lines.push(`Most pressing: ${list[0].title} from ${list[0].donor}, ${span(rateUrgency(list[0], now).minutesLeft)} left.`)
     }
     if (user.role === 'donor') {
       const own = open.filter((l) => l.donor_id === user.id)
